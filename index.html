@@ -1,0 +1,152 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WEB3NITY · Viral Scout</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f5fa;color:#211a38;font:16px/1.5 system-ui;margin:5vh auto;padding:0 4%;max-width:1120px}
+article{background:white;border:1px solid #e4dfea;border-radius:20px;padding:22px;margin:18px 0}
+h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.05em;margin:0}b,a{color:#6639bf}summary,button{cursor:pointer;font-weight:650}
+button,input,textarea,select{font:inherit;border:1px solid #dcd7e4;padding:9px;border-radius:9px;max-width:100%}
+button{background:#5931ac;color:white;border:0;padding:10px 16px}button:hover{background:#40257b}
+textarea{width:100%;margin:12px 0;font:14px/1.5 monospace}label,button{display:inline-block;margin:5px 5px 5px 0}
+table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:12px;border-bottom:1px solid #eee}td:first-child{color:#ad4200;font-weight:bold}
+small{color:#635b74}#status{white-space:pre-wrap}input[type=number]{width:88px}
+</style>
+<main><b>WEB3NITY / VIRAL SCOUT</b><h1>Какие ролики выстрелили?</h1>
+Сравните просмотры каждого видео с предыдущими публикациями того же автора и формата.
+<article><strong>Данные для сравнения</strong>
+<p>Вставьте строки из таблицы или выберите CSV. Порядок полей — площадка, автор, формат, дата ISO, просмотры, ссылка. Для каждого ролика нужна уникальная ссылка.</p>
+<input id="file" type="file" accept=".csv,.tsv,.txt"><button id="demo">Загрузить пример</button>
+<textarea id="rows" rows="5" spellcheck="false" placeholder="Instagram;@studio;Reels;2026-10-01;25000;https://www.instagram.com/reel/EXAMPLE/"></textarea>
+<details><summary>Получить до 50 последних публикаций YouTube по каждому каналу</summary>
+<p>Используйте собственный ключ YouTube Data API v3. Ключ передаётся только Google и очищается после запуска. Для общего сайта используйте свою копию. <a href="https://developers.google.com/youtube/terms/derived-metrics-policy" target="_blank" rel="noopener">Условия аналитики</a> · <a href="https://www.youtube.com/t/terms">Условия YouTube</a> · <a href="https://policies.google.com/privacy">Конфиденциальность Google</a></p>
+<label><input type="checkbox" id="accept"> Для моего проекта приняты дополнительные условия расчёта метрик YouTube. Используя подключение, я принимаю условия YouTube.</label>
+<p><input type="password" id="key" autocomplete="off" placeholder="Ключ API"> <input id="channels" placeholder="@канал1, @канал2"> <button id="load">Получить данные</button></p>
+<small>Заменяет текущую таблицу при успешном получении. Группы по длительности до 180 секунд включительно и длиннее служат приближением формата. Проверьте их перед анализом. Эфиры исключены.</small><p id="log" role="status"></p></details></article>
+<article><label>Порог × <input id="threshold" type="number" min="1" step="any" value="5"></label>
+<button data-k="5">×5</button><button data-k="10">×10</button><button data-k="15">×15</button>
+<label>База <select id="method"><option value="median">Медиана</option><option value="mean">Среднее</option></select></label>
+<label>Предыдущих видео <select id="count"><option>5</option><option>10</option><option selected>20</option><option>30</option></select></label>
+<p><button id="run">Найти аномалии</button> <button id="clear" style="background:#665e73">Очистить</button></p>
+<div id="status" role="status"></div><div style="overflow:auto"><table><thead><tr><th>Рост</th><th>Автор</th><th>Площадка / формат</th><th>Дата</th><th>Просмотры</th><th>База</th><th>Видео</th></tr></thead><tbody id="results"></tbody></table></div>
+<p><small>Коэффициент рассчитывает WEB3NITY, это собственная оценка. Сравниваются накопленные просмотры без поправки на возраст ролика. Для точного сравнения импортируйте замеры за одинаковый срок. Данные не сохраняются после закрытия страницы самим приложением.</small></p></article></main>
+<script>
+const el = id => document.getElementById(id);
+const input = el('rows');
+const format = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+function parseRows(text){
+  const unique = new Map();
+  const lines = text.trim().split(/\r?\n/);
+  for(const [index,line] of lines.entries()){
+    if(!line.trim()) continue;
+    const separator = line.includes('\t') ? '\t' : line.includes(';') ? ';' : ',';
+    const fields = line.split(separator).map(x=>x.trim().replace(/^"|"$/g,''));
+    const [platform,author,type,date,views,url] = fields;
+    if(index===0 && /^(platform|площадка)$/i.test(platform)) continue;
+    const fail = () => {throw Error('Проверьте строку '+(index+1)+' и порядок шести полей.');};
+    if(fields.length!==6 || !author || !type || !/^(youtube|instagram|tiktok)$/i.test(platform)) fail();
+    if(!/^\d{4}-\d\d-\d\d(T\d\d:\d\d:\d\d(\.\d+)?Z)?$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date.slice(0,10)) fail();
+    const number = views.replace(/\s/g,'');
+    if(!/^\d+$/.test(number) || !Number.isSafeInteger(+number)) fail();
+    let link;
+    try{link=new URL(url)}catch{fail()}
+    const domain=platform.toLowerCase()+'.com';
+    if(link.protocol!=='https:' || !(link.hostname===domain || link.hostname.endsWith('.'+domain) || (domain==='youtube.com' && link.hostname==='youtu.be'))) fail();
+    const id=domain==='youtube.com' ? link.searchParams.get('v') || link.pathname.split('/').filter(Boolean).pop() : link.pathname.replace(/\/$/,'');
+    if(!id) fail();
+    unique.set(domain+'/'+id,{platform,author,type,date,time:Date.parse(date),views:+number,url});
+  }
+  return [...unique.values()].sort((a,b)=>a.time-b.time);
+}
+function analyze(){
+  el('results').replaceChildren();
+  try{
+    const limit=+el('count').value, threshold=+el('threshold').value;
+    if(!Number.isFinite(threshold)||threshold<1) throw Error('Введите порог от 1.');
+    const rows=parseRows(input.value), groups=new Map(), hits=[];
+    let checked=0;
+    for(const row of rows){
+      const key=JSON.stringify([row.platform,row.author,row.type]).toLowerCase();
+      if(!groups.has(key)) groups.set(key,[]);
+      const history=groups.get(key);
+      const values=[];
+      for(let i=history.length-1;i>=0 && values.length<limit;i--){
+        if(history[i].time<row.time) values.push(history[i].views);
+      }
+      values.sort((a,b)=>a-b);
+      history.push(row);
+      if(values.length<limit) continue;
+      const base=el('method').value==='mean' ? values.reduce((a,b)=>a+b,0)/limit :
+        (values[Math.floor((limit-1)/2)]+values[Math.floor(limit/2)])/2;
+      if(!base) continue;
+      checked++;
+      if(row.views/base>=threshold) hits.push({...row,base,ratio:row.views/base});
+    }
+    el('status').textContent='Уникальных видео — '+rows.length+' · Проверено — '+checked+' · Недостаточно истории или нулевая база — '+(rows.length-checked)+' · Найдено — '+hits.length;
+    for(const hit of hits.sort((a,b)=>b.ratio-a.ratio)){
+      const tr=el('results').insertRow();
+      for(const value of ['×'+format.format(hit.ratio),hit.author,hit.platform+' / '+hit.type,hit.date.slice(0,10),format.format(hit.views),format.format(hit.base)]) tr.insertCell().textContent=value;
+      const link=document.createElement('a');
+      link.textContent=hit.url.includes('/demo-')?'Пример':'Открыть';
+      if(link.textContent==='Открыть'){link.href=hit.url;link.target='_blank';link.rel='noopener noreferrer'}
+      tr.insertCell().append(link);
+    }
+  }catch(error){el('status').textContent=error.message}
+}
+el('demo').onclick=()=>{
+  input.value=['Instagram','TikTok','YouTube'].flatMap((platform,i)=>Array.from({length:21},(_,j)=>
+    [platform,'@demo',['Reels','TikTok','Shorts'][i],'2026-01-'+String(j+1).padStart(2,'0'),j===20?[125000,250000,375000][i]:[20000,30000][j%2],'https://www.'+platform.toLowerCase()+'.com/demo-'+j].join(';'))).join('\n');
+  el('count').value='20';el('threshold').value=5;analyze();
+};
+el('file').onchange=async e=>{if(e.target.files.length){input.value=await e.target.files[0].text();analyze()}};
+el('run').onclick=analyze;
+el('clear').onclick=()=>{input.value='';el('file').value='';el('key').value='';el('channels').value='';el('log').textContent='';analyze()};
+for(const button of document.querySelectorAll('[data-k]')) button.onclick=()=>{el('threshold').value=button.dataset.k;analyze()};
+for(const id of ['threshold','method','count','rows']) el(id).oninput=analyze;
+
+async function youtube(path,params,key){
+  const endpoint=new URL('https://www.googleapis.com/youtube/v3/'+path);
+  endpoint.search=new URLSearchParams(params);
+  const response=await fetch(endpoint,{headers:{'X-Goog-Api-Key':key},signal:AbortSignal.timeout(20000)});
+  if(!response.ok) throw Error('YouTube HTTP '+response.status);
+  return (await response.json()).items||[];
+}
+async function collect(handle,key){
+  const [channel]=await youtube('channels',{part:'contentDetails',forHandle:handle},key);
+  if(!channel) throw Error('Канал не найден');
+  const playlistId=channel.contentDetails.relatedPlaylists.uploads;
+  const items=await youtube('playlistItems',{part:'contentDetails',playlistId,maxResults:50},key);
+  if(!items.length) return [];
+  const id=items.map(item=>item.contentDetails.videoId).join(',');
+  const videos=await youtube('videos',{part:'snippet,statistics,contentDetails,liveStreamingDetails',id},key);
+  const records=[];
+  for(const video of videos){
+    const duration=video.contentDetails.duration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+    if(!duration || video.liveStreamingDetails || video.statistics?.viewCount==null) continue;
+    const [,hours=0,minutes=0,seconds=0]=duration;
+    const type=hours*3600+minutes*60+Number(seconds)<=180?'≤180 с':'>180 с';
+    records.push(['YouTube',handle,type,video.snippet.publishedAt,video.statistics.viewCount,'https://www.youtube.com/watch?v='+video.id].join(';'));
+  }
+  return records;
+}
+el('load').onclick=async()=>{
+  const key=el('key').value.trim();
+  const handles=[...new Set(el('channels').value.split(/[,\s]+/).filter(Boolean))];
+  const log=el('log');
+  if(!key || !el('accept').checked || !handles.length || handles.some(h=>!/^@[^;,"/\s]+$/.test(h))){
+    log.textContent='Проверьте условия, ключ и список @каналов.';return;
+  }
+  el('key').value='';el('load').disabled=true;
+  const lines=[],errors=[];
+  try{
+    for(const handle of handles){
+      log.textContent='Проверяю '+handle;
+      try{
+        const data=await collect(handle,key);
+        if(!data.length) errors.push(handle+' — нет доступных видео');
+        lines.push(...data);
+      }catch(error){errors.push(handle+' — '+error.message)}
+    }
+    if(lines.length){input.value=lines.join('\n');analyze()}
+    log.textContent='Получено строк — '+lines.length+'. '+errors.join(' · ');
+  }finally{el('load').disabled=false}
+};
+</script></html>

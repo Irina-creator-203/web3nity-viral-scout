@@ -21,7 +21,7 @@ button{font-weight:600}button:disabled{opacity:.5;cursor:wait}summary{padding:10
 </style>
 <main><b>WEB3NITY / VIRAL SCOUT</b>
 <h1>Какие ролики выстрелили?</h1>
-Сравните просмотры свежих видео с обычными показателями каждого автора.
+<article><h2>Проверить публичный профиль</h2><p>1. На компьютере перетащите кнопку на панель закладок браузера.</p><a id="bookmark" draggable="true" style="display:inline-block;background:#5931ac;color:white;border-radius:9px;padding:11px 18px">Найти видео ×5</a><p>2. Откройте у блогера вкладку «Видео» или Shorts на YouTube, профиль TikTok либо раздел Reels в Instagram.</p><p>3. Нажмите сохранённую закладку. Для сравнения нужно минимум шесть карточек с просмотрами. Можно прокрутить профиль и пересчитать.</p><small>Поддерживаются русские и английские обозначения просмотров. Доступность зависит от интерфейса площадки и настроек браузера.</small></article><details><summary>Другие способы · мониторинг, импорт и демо</summary>
 <article><nav aria-label="Площадка"><button>YouTube</button><button>Instagram</button><button>TikTok</button></nav>
 <label for="profiles"><strong id="label"></strong></label>
 <textarea id="profiles" rows="3" autocomplete="off"></textarea>
@@ -52,8 +52,96 @@ button{font-weight:600}button:disabled{opacity:.5;cursor:wait}summary{padding:10
 <button id="clear">Очистить данные площадки</button><small id="storage"></small></article>
 <article id="report" hidden><strong id="heading"></strong><p id="status" role="status"></p>
 <div style="overflow:auto"><table><thead><tr><th>Рост</th><th>Автор</th><th>Формат</th><th>Дата</th><th>Просмотры</th><th>Обычно</th><th>Ролик</th></tr></thead><tbody id="results"></tbody></table></div>
-<p><small>Коэффициент — расчёт WEB3NITY. Метка «Новое» означает первое обнаружение в этом браузере за последние 30 дней.</small></p></article></main>
+<p><small>Коэффициент — расчёт WEB3NITY. Метка «Новое» означает первое обнаружение в этом браузере за последние 30 дней.</small></p></article></details></main>
 <script>
+function scanProfile(){
+  const host=location.hostname.replace(/^(www\.|m\.)/,'');
+  const path=location.pathname;
+  const supported=(host==='youtube.com' && /^\/(?:@[^/]+|channel\/[^/]+)\/(?:videos|shorts)\/?$/.test(path)) ||
+    (host==='tiktok.com' && /^\/@[^/]+\/?$/.test(path)) ||
+    (host==='instagram.com' && /^\/[\w.]+\/reels\/?$/.test(path));
+  if(!supported){alert('Откройте вкладку Videos или Shorts YouTube-канала, профиль TikTok либо раздел Reels профиля Instagram.');return}
+  const panelId='web3nity-viral-scout-panel';
+  document.getElementById(panelId)?.remove();
+  const panel=document.createElement('div');
+  panel.id=panelId;
+  panel.style.cssText='position:fixed;inset:12px 12px auto auto;width:min(480px,94vw);z-index:2147483647';
+  const shadow=panel.attachShadow({mode:'open'});
+  shadow.innerHTML='<style>*{box-sizing:border-box}section{background:white;color:#222;box-shadow:0 4px 32px #0005;border-radius:14px;padding:18px;font:15px/1.5 system-ui;max-height:85vh;overflow:auto}button,input{font:inherit}button{cursor:pointer}a{color:#552caa}li{margin:10px 0}p{margin:10px 0}</style><section><button id="close" style="float:right" aria-label="Закрыть">×</button><strong>WEB3NITY Viral Scout</strong><p>Порог × <input id="k" type="number" min="1" step="any" value="5" style="width:64px"> <button id="rescan">Пересчитать</button></p><p id="message" role="status"></p><ol></ol><small>База — медиана остальных загруженных роликов профиля. Показания округлены самой площадкой. Прокрутите профиль и нажмите «Пересчитать», чтобы добавить карточки.</small></section>';
+  document.body.append(panel);
+  shadow.getElementById('close').onclick=()=>panel.remove();
+  const records=new Map();
+  function count(label,bare){
+    let text=(label||'').trim();
+    const unit='(?:тыс\\.?|млн\\.?|млрд\\.?|[kmb])';
+    const number='(\\d+(?:[.,\\s\\u00a0\\u202f]\\d+)*)\\s*('+unit+')?';
+    const pattern=bare?'^'+number+'$':number+'\\s*(?:views?\\b|просмотр[а-яё]*|plays?\\b)';
+    const match=text.match(new RegExp(pattern,'i'));
+    if(!match) return null;
+    let digits=match[1].replace(/\s/g,'');
+    const suffix=(match[2]||'').toLowerCase().replace('.','');
+    const scale=({k:1e3,'тыс':1e3,m:1e6,'млн':1e6,b:1e9,'млрд':1e9})[suffix]||1;
+    if(!suffix && /[.,]/.test(digits) && !/^\d{1,3}([.,]\d{3})+$/.test(digits)) return null;
+    const value=Number(suffix?digits.replace(',','.'):digits.replace(/[.,]/g,''))*scale;
+    return Number.isSafeInteger(Math.round(value))?Math.round(value):null;
+  }
+  function read(){
+    const threshold=Number(shadow.getElementById('k').value);
+    const list=shadow.querySelector('ol');
+    list.replaceChildren();
+    const status=shadow.getElementById('message');
+    if(threshold<1||!Number.isFinite(threshold)){status.textContent='Введите порог от 1.';return}
+    for(const link of document.querySelectorAll('a[href]')){
+      const url=new URL(link.href,location.href);
+      if(url.origin!==location.origin) continue;
+      let card,labels=[],id;
+      if(host==='youtube.com'){
+        if(path.includes('/shorts')?!/^\/shorts\/[\w-]+$/.test(url.pathname):url.pathname!=='/watch') continue;
+        id=url.searchParams.get('v')||url.pathname.split('/')[2];
+        if(!id) continue;
+        card=link.closest('ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-shorts-lockup-view-model');
+        if(!card) continue;
+        labels=[...card.querySelectorAll('#metadata-line span,.shortsLockupViewModelHostOutsideMetadataSubhead,[class*="etadataSubhead"]')].map(node=>node.textContent);
+        labels.push(link.getAttribute('aria-label'));
+      }else if(host==='tiktok.com'){
+        if(!url.pathname.toLowerCase().startsWith(path.replace(/\/$/,'').toLowerCase()+'/video/')) continue;
+        card=link.closest('[data-e2e="user-post-item"]')||link;
+        const node=card.querySelector('[data-e2e="video-views"]');
+        labels=[node?.textContent];
+        id=url.pathname;
+      }else{
+        if(!/^\/(?:[\w.]+\/)?reel\/[\w-]+\/?$/.test(url.pathname)) continue;
+        labels=[link.innerText,...Array.from(link.querySelectorAll('[aria-label]'),n=>n.getAttribute('aria-label'))];
+        id=url.pathname;
+      }
+      for(const label of labels){
+        const views=count(label,host==='tiktok.com');
+        if(views===null) continue;
+        records.set(id,{views,url:host==='youtube.com'&&url.pathname==='/watch'?url.origin+'/watch?v='+encodeURIComponent(id):url.origin+url.pathname});
+        break;
+      }
+    }
+    const videos=[...records.values()].sort((a,b)=>a.views-b.views);
+    if(videos.length<6){status.textContent='Распознано счётчиков: '+videos.length+'. Нужно минимум 6. Прокрутите страницу. Учитываются только карточки с распознаваемыми просмотрами.';return}
+    let hits=0;
+    for(let index=videos.length-1;index>=0;index--){
+      const video=videos[index],n=videos.length-1;
+      const middle=i=>videos[i+(i>=index?1:0)].views;
+      const base=(middle(Math.floor((n-1)/2))+middle(Math.floor(n/2)))/2;
+      if(!base||video.views/base<threshold) continue;
+      hits++;
+      const item=document.createElement('li'),a=document.createElement('a');
+      a.href=video.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Открыть ролик';
+      item.append('×'+(video.views/base).toLocaleString('ru-RU',{maximumFractionDigits:1})+' · '+video.views.toLocaleString('ru-RU')+' просмотров · обычно '+base.toLocaleString('ru-RU')+' · ',a);list.append(item);
+    }
+    status.textContent='Роликов с просмотрами: '+videos.length+'. Подходят под порог: '+hits+'.';
+  }
+  shadow.getElementById('rescan').onclick=read;
+  shadow.getElementById('k').oninput=read;
+  read();
+}
+const bookmark=document.getElementById('bookmark');bookmark.href='javascript:'+encodeURIComponent('('+scanProfile.toString()+')()');bookmark.onclick=event=>{event.preventDefault();alert('Перетащите кнопку на панель закладок. Затем нажмите сохранённую закладку на странице блогера.')};
+
 const el = id => document.getElementById(id);
 const input = el('rows');
 const format = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});

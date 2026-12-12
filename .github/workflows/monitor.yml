@@ -2,6 +2,10 @@ name: Monitor public videos
 on:
   schedule:
     - cron: '17 */6 * * *'
+  issues:
+    types: [opened, reopened]
+  push:
+    paths: ['.github/workflows/monitor.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -11,6 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
+    if: github.event_name != 'issues' || github.event.issue.title == 'Viral Scout · подписка'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
